@@ -2,6 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from uuid import uuid4
+from unittest.mock import patch
+import json
+from backup import Backups, Problem
 import app
 
 
@@ -62,6 +65,47 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'关联记录'):
             app.ledger(dict(rev=ok['rev'],data=self.data,restore=True))
         self.assertEqual(app.ledger(),ok)
+
+    def test_payment_locks_billing_period(self):
+        bill = str(uuid4())
+        self.data['bills'].append(dict(id=bill,card=self.c,period='2024-01',due='2024-02-07',amount=10000))
+        self.data['payments'].append(dict(id=str(uuid4()),bill=bill,day='2024-02-01',amount=100))
+        original = app.ledger(self.state)
+        self.data['bills'][0]['period']='2024-02'
+        with self.assertRaisesRegex(ValueError,'已有还款'):
+            app.ledger(dict(rev=original['rev'],data=self.data))
+        self.assertEqual(app.ledger(),original)
+
+    def test_alias_duplicate(self):
+        card=self.data['cards'][0]
+        card['bank']='招商银行'
+        self.data['cards'].append(dict(card,id=str(uuid4()),bank='招行'))
+        with self.assertRaisesRegex(ValueError,'相同尾号'):
+            app.ledger(self.state)
+
+    @patch('backup.Cloud')
+    def test_offline_backup_resumes_on_restart(self, cloud):
+        app.ledger(self.state)
+        first = Backups(app.DATABASE,app.backup_data)
+        first.save(directory='test-folder')
+        upload = cloud.return_value.roundtrip
+        upload.side_effect = Problem('offline')
+        with self.assertRaises(Problem):
+            first.run()
+        snapshot = first.status()['latest']
+        raw = (first.local/snapshot).read_bytes()
+        self.assertEqual(json.loads(raw),{'format':'kaji-v1','data':self.data})
+        self.assertIsNone(first.status()['cloud'])
+        upload.side_effect = None
+        second = Backups(app.DATABASE,app.backup_data)
+        second.run()
+        upload.assert_called_with(snapshot,raw,'test-folder')
+        self.assertEqual(second.status()['uploaded'],snapshot)
+        second.run()
+        self.assertEqual(upload.call_count,2)
+        second.action('disconnect')
+        second.run(force=True)
+        self.assertEqual(upload.call_count,2)
 
 
 if __name__=='__main__':

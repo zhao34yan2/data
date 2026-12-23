@@ -31,13 +31,13 @@ function at(m,day,offset=0){
  const [y,n]=m.split('-').map(Number);
  return iso(new Date(y,n-1+offset,Math.min(day,new Date(y,n+offset,0).getDate())));
 }
-const cycleFor=(d,c)=>!c.statement?'':at(d.slice(0,7),1,+(d>at(d.slice(0,7),c.statement))).slice(0,7);
-const dueFor=(m,c)=>!c.due||!c.statement?'':at(m,c.due,+(c.due<=c.statement));
+const cycleFor=(d,c)=>!d||!c?.statement?'':at(d.slice(0,7),1,+(d>at(d.slice(0,7),c.statement))).slice(0,7);
+const dueFor=(m,c)=>!m||!c?.due||!c.statement?'':at(m,c.due,+(c.due<=c.statement));
 const sum=(arr,fn=x=>x.amount)=>arr.reduce((s,x)=>s+fn(x),0);
 const cents=n=>(n/100).toFixed(2);
 const money=n=>masked?'¥ ••••':'¥'+(n/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const by=(field,desc=false)=>(a,b)=>(desc?-1:1)*a[field].localeCompare(b[field]);
-let catalog={}, db, rev, page, masked=localStorage.getItem('mask')==='1',busy=false,timer,flt={},lastDay=today();
+let bankNames=new Map(),catalog={}, db, rev, page, masked=localStorage.getItem('mask')==='1',busy=false,timer,flt={},lastDay=today();
 const get=(type,id)=>db[type].find(x=>x.id===id);
 const card=id=>get('cards',id);
 const dayText=n=>n?n+' 日':'待补';
@@ -102,11 +102,6 @@ function home(){
  const bills=db.bills.filter(left).sort(by('due')), total=sum(bills,left);
  const current=db.expenses.filter(e=>e.day.startsWith(month()));
  const perks=db.perks.filter(p=>!unavailable(p)).sort((a,b)=>(a.end||'9999').localeCompare(b.end||'9999'));
- const fees=db.cards.filter(c=>c.feeDate&&days(c.feeDate)>=0&&days(c.feeDate)<=30);
- const missed=db.cards.filter(c=>c.statement&&c.due).map(c=>{
-   const m=at(month(),1,+(at(month(),c.statement)>today())*-1).slice(0,7);
-   return {c,m,d:dueFor(m,c)};
- }).filter(({c,m,d})=>!db.bills.some(b=>b.card===c.id&&b.period===m)&&(days(d)>=0||db.expenses.some(e=>e.card===c.id&&e.period===m)));
  return `<div class="stack"><section class="hero"><div>${db.cards.length?`
  <span class="muted">当前待还总额 · ${bills.length} 笔账单</span>
  <div class="headline">${money(total)}</div>
@@ -114,27 +109,15 @@ function home(){
  <h2>添加你的第一张信用卡</h2><p>记录每笔消费，掌握还款日和剩余权益。</p>
  <div class="inline">${add('cards','添加信用卡','solid')}${link('backup','恢复备份')}</div>`}
  </div><img src="/wallet.webp" alt="三张叠放的信用卡"></section>
- ${fees.length||missed.length?`<section class="panel">${title('待核对事项','','clock')}${missed.map(({c,m,d})=>`<div class="row"><div class="grow">${esc(cardText(c))}<small>${m} 账单未录入 · 预计 ${d} 还款</small></div>${btn('录入账单','estimate',c.id+'_'+m)}</div>`).join('')}${fees.map(c=>`<div class="row">${esc(cardText(c))}<span>${c.feeDate} 年费 ${c.fee==null?'待补':money(c.fee)}</span>${btn('编辑','cards',c.id)}</div>`).join('')}</section>`:''}
  <div class="grid">
- <section class="panel">${title('近期还款',link('bills'),'clock')}${bills.slice(0,4).map(b=>billRow(b)).join('')||empty('check','暂无待还账单',add('bills','录入账单',''))}</section>
+ <section class="panel">${title('近期还款',link('bills'),'clock')}${bills.slice(0,4).map(b=>billRow(b)).join('')||empty('check','暂无待还账单')}</section>
  <section class="panel">${title('可用权益',link('perks'),'gift')}${perks.slice(0,4).map(perkRow).join('')||empty('gift','暂无可用权益',add('perks','添加权益',''))}</section>
  </div><section class="panel">${title('最近消费',link('expenses'),'bill')}${db.expenses.slice().reverse().sort(by('day',true)).slice(0,5).map(e=>expenseRow(e)).join('')||empty('card','暂无消费记录',add('expenses','记一笔',''))}</section></div>`;
 }
 // Only the display is grouped. All actions still address a single card ID.
 function bankLabel(bank){
  const name=bank.normalize('NFKC').replace(/\s+/g,'').toUpperCase();
- const aliases=[
-   ['浦发银行','浦发','上海浦东发展银行','上海浦东发展','SPDB'],
-   ['建设银行','建设','中国建设银行','建行','CCB'],
-   ['邮储银行','邮储','中国邮政储蓄银行','邮政储蓄银行','邮政储蓄','PSBC'],
-   ['华夏银行','华夏','HXB'],['北京银行','北京','北银'],
-   ['招商银行','招商','招行','CMB'],['工商银行','工商','中国工商银行','工行','ICBC'],
-   ['农业银行','农业','中国农业银行','农行','ABC'],['中国银行','中行','BOC'],
-   ['交通银行','交通','交行'],['平安银行','平安'],['兴业银行','兴业'],
-   ['中信银行','中信'],['广发银行','广发'],['民生银行','民生','中国民生银行'],
-   ['光大银行','光大','中国光大银行']
- ];
- return aliases.find(a=>a.includes(name))?.[0]||name;
+ return bankNames.get(name)||name;
 }
 function bankGroups(){
  const groups=new Map();
@@ -150,14 +133,14 @@ function shortName(c){
  const prefix=[bank,c.bank].find(b=>c.name.startsWith(b)&&c.name.length>b.length);
  return prefix?c.name.slice(prefix.length).trim()||c.name:c.name;
 }
-function bankSection(group){
+function bankSection(group,searching=false){
  const first=group[0];
  const rows=group.map(c=>({
    c,debt:sum(db.bills.filter(b=>b.card===c.id),left),
    spent:sum(db.expenses.filter(e=>e.card===c.id&&e.day.startsWith(month())))
  }));
  const label=group.length===1?esc(shortName(first))+(first.tail?' · '+first.tail:''):group.map(c=>c.tail?'•••• '+c.tail:esc(shortName(c))).join('　');
- return `<details class="bankGroup" data-bank="${first.id}" ${localStorage.getItem('bank:'+first.id)==='open'?'open':''}>
+ return `<details class="bankGroup" data-bank="${first.id}" ${searching||localStorage.getItem('bank:'+first.id)==='open'?'open':''}>
  <summary><span class="bankIcon t${first.theme}">${icon('card',24)}</span>
  <span class="bankName"><span class="inline"><b>${esc(bankLabel(first.bank))}</b><span class="caption">${group.length} 张卡</span></span><small>${label}</small></span>
  <span class="bankSpent"><small>本月消费</small><b>${money(sum(rows,r=>r.spent))}</b></span>
@@ -171,7 +154,7 @@ function bankToggleLabel(){
 }
 main.addEventListener('toggle',e=>{
  const group=e.target;
- if(group.matches('details[data-bank]')&&group.isConnected){
+ if(group.matches('details[data-bank]')&&group.isConnected&&!$('findCard')?.value.trim()){
    localStorage.setItem('bank:'+group.dataset.bank,group.open?'open':'closed');
    bankToggleLabel();
  }
@@ -179,8 +162,17 @@ main.addEventListener('toggle',e=>{
 function cards(){
  if(!db.cards.length)return `<div class="panel">${empty('card','还没有信用卡',add('cards'))}</div>`;
  const groups=bankGroups();
- return `<div class="bankList"><div class="spread caption"><span>${groups.length} 家银行 · ${db.cards.length} 张信用卡</span>
- <button id="toggleBanks" type="button" data-do="toggleBanks">全部展开</button></div>${groups.map(bankSection).join('')}</div>`;
+ return `<div class="bankList"><div class="spread caption"><input type="search" id="findCard" class="findCard" aria-label="搜索信用卡" placeholder="${searchHint}"><span id="bankCount">${groups.length} 家银行 · ${db.cards.length} 张信用卡</span>
+ <button id="toggleBanks" type="button" data-do="toggleBanks">全部展开</button></div><div id="bankResults" class="bankList">${groups.map(group=>bankSection(group)).join('')}</div></div>`;
+}
+function filterBanks(){
+ const q=$('findCard').value.trim();
+ const groups=bankGroups().map(group=>group.filter(c=>matchesCard(c,q))).filter(group=>group.length);
+ const count=groups.flat().length,banks=groups.length;
+ $('bankResults').innerHTML=groups.map(group=>bankSection(group,!!q)).join('');
+ bankToggleLabel();
+ $('bankCount').textContent=count?banks+' 家银行 · '+count+' 张信用卡':'没有匹配的信用卡';
+ $('toggleBanks').hidden=!!q;
 }
 function cardTile({c,debt,spent}){
  return `<section class="cardbox">
@@ -198,11 +190,112 @@ function cardTile({c,debt,spent}){
  </div></section>`;
 }
 const opts=(pairs,val)=>pairs.map(([k,t])=>`<option value="${esc(k)}" ${String(k)===String(val)?'selected':''}>${esc(t)}</option>`).join('');
-const cardPairs=()=>db.cards.map(c=>[c.id,cardText(c)]);
+const searchHint='搜索银行、卡名或尾号';
+const normalizeCard=s=>s.normalize('NFKC').toLowerCase().replace(/[\s·()•-]/g,'');
+function matchesCard(c,q){
+ const terms=q.trim().split(/\s+/);
+ const bank=bankLabel(c.bank);
+ const fields=normalizeCard([bank,c.bank,c.name,c.tail].join(' '));
+ return terms.every(term=>fields.includes(normalizeCard(term))||bankLabel(term)===bank);
+}
+const optionName=c=>`${bankLabel(c.bank)} ${shortName(c)} · ${c.tail||'尾号待补'}`;
+function cardSearch(mode,id){
+ const form=mode==='entry',filter=mode==='filter',selected=card(id);
+ const title=form?'所属信用卡':filter?'全部卡片':'选择信用卡';
+ const label=selected?optionName(selected):'';
+ return `<div class="cardSearch ${form?'wide':''}" data-mode="${mode}">
+ ${form?'<label for="entrySearch">所属信用卡</label>':''}
+ <div class="searchBox"><input id="${mode}Search" type="text" autocomplete="off" role="combobox" aria-label="${title}" aria-controls="${mode}Options" aria-autocomplete="list" aria-expanded="false" placeholder="${filter?'全部卡片 · 输入搜索':searchHint}" value="${esc(label)}" ${form?'required':''}>
+ ${icon('next',16)}</div>
+ ${form?`<input type="hidden" name="card" value="${selected.id}">`:''}
+ <div class="cardOptions" id="${mode}Options" role="listbox" aria-label="${title}" hidden></div></div>`;
+}
+function wireCardSearch(root){
+ const box=root.querySelector('.cardSearch');
+ if(!box)return;
+ const {mode}=box.dataset;
+ const input=box.querySelector('[role=combobox]'),list=box.querySelector('[role=listbox]');
+ const field=box.querySelector('[name=card]');
+ let selected=field?.value||flt.card||'',label=input.value,index=-1,typing=false;
+ const close=()=>{
+   list.hidden=true;
+   input.setAttribute('aria-expanded','false');
+   input.removeAttribute('aria-activedescendant');
+ };
+ function mark(i){
+   const rows=list.querySelectorAll('[role=option]');
+   index=i;
+   rows.forEach((el,j)=>el.setAttribute('aria-selected',j===i));
+   const row=rows[i];
+   if(!row)return input.removeAttribute('aria-activedescendant');
+   input.setAttribute('aria-activedescendant',row.id);
+   row.scrollIntoView({block:'nearest'});
+ }
+ function show(){
+   const q=typing?input.value.trim():'';
+   const cards=db.cards.filter(c=>matchesCard(c,q));
+   const choices=cards.map(c=>[c.id,optionName(c)]);
+   if(mode==='filter'&&!q)choices.unshift(['','全部卡片']);
+   list.innerHTML=choices.map(([id,name],i)=>`<div role="option" id="${list.id}-${i}" data-id="${id}">${esc(name)}</div>`).join('')||'<small>没有匹配的信用卡</small>';
+   list.hidden=false;input.setAttribute('aria-expanded','true');
+   mark(q?0:choices.findIndex(([id])=>id===selected));
+ }
+ function choose(row){
+   if(!row)return;
+   const id=row.dataset.id;
+   typing=false;
+   close();
+   input.value=label=id?optionName(card(id)):'';
+   input.setCustomValidity('');
+   if(field){
+     const changed=field.value!==id;
+     field.value=id;
+     if(changed)field.dispatchEvent(new Event('change',{bubbles:true}));
+     selected=id;
+     input.setSelectionRange(0,0);
+   }else if(mode==='perk')selectPerkCard(id);
+   else{flt.card=id;render()}
+ }
+ input.onfocus=()=>{if(!typing)input.select()};
+ input.onclick=()=>{if(!typing)input.select();show()};
+ input.oninput=()=>{
+   typing=true;
+   if(field&&field.value){
+     field.value='';
+     field.dispatchEvent(new CustomEvent('change',{detail:{previous:selected}}));
+     input.setCustomValidity('请从搜索结果中选择信用卡');
+   }
+   show();
+ };
+ input.onkeydown=e=>{
+   if(e.isComposing||e.keyCode===229)return;
+   if(e.key==='Escape'&&(!list.hidden||typing)){
+     e.preventDefault();e.stopPropagation();typing=false;input.value=label;
+     if(field&&!field.value){field.value=selected;field.dispatchEvent(new Event('change'))}
+     input.setCustomValidity('');close();
+   }else if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+     e.preventDefault();
+     if(list.hidden)return show();
+     const n=list.querySelectorAll('[role=option]').length;
+     if(n)mark((index+(e.key==='ArrowDown'?1:-1)+n)%n);
+   }else if(e.key==='Enter'&&(!list.hidden||typing)){
+     e.preventDefault();choose(list.querySelector('[aria-selected=true]'));
+   }
+ };
+ list.onmousedown=e=>e.preventDefault();
+ list.onclick=e=>choose(e.target.closest('[role=option]'));
+ input.onblur=()=>{
+   if(field&&typing&&input.value.trim()&&list.querySelectorAll('[role=option]').length===1)
+     choose(list.querySelector('[role=option]'));
+   if(!field){input.value=label;typing=false}
+   close();
+ };
+}
+
 const cats=type=>Array.from(new Set(db[type].filter(x=>type!=='perks'||x.card===flt.card).map(e=>e.category))).map(k=>[k,k]);
 const selector=(key,name,pairs)=>`<select aria-label="${name}" data-filter="${key}">${opts([['',name],...pairs],flt[key])}</select>`;
 function filters(){
- return `<div class="filters">${page==='perks'?'':selector('card','全部卡片',cardPairs())}${page==='bills'?selector('status','全部状态',[['due','待还款'],['done','已还清']]):selector('category','全部分类',cats(page))}
+ return `<div class="filters">${page==='perks'?'':cardSearch('filter',flt.card)}${page==='bills'?selector('status','全部状态',[['due','待还款'],['done','已还清']]):selector('category','全部分类',cats(page))}
  ${page==='perks'?selector('status','全部状态',[['ok','可使用'],['pending','待核对'],['off','不可用']]):`<input type="month" aria-label="选择月份" data-filter="month" value="${flt.month||''}">`}
  ${page==='expenses'?selector('merchant','全部商户',[...new Set(db.expenses.map(x=>x.settlement?.merchant).filter(Boolean))].map(m=>[m,m]))+selector('settled','到账状态',Object.entries(settleNames)):''}
  ${btn('重置','reset')}</div>`;
@@ -213,6 +306,9 @@ function filtered(){
  return db[page].filter(x=>(!flt.card||x.card===flt.card)&&(!flt.category||x.category===flt.category)&&(!flt.month||(x.day||x.period).startsWith(flt.month))&&(!flt.status||(page==='perks'?(pending(x)?'pending':unavailable(x)?'off':'ok'):(left(x)?'due':'done'))===flt.status)&&(!flt.merchant||x.settlement?.merchant===flt.merchant)&&(!flt.settled||settlementStatus(x)===flt.settled));
 }
 function records(){
+ if(flt.card&&!card(flt.card))flt.card='';
+ if(flt.category&&!cats(page).some(([name])=>name===flt.category))flt.category='';
+ if(flt.merchant&&!db.expenses.some(x=>x.settlement?.merchant===flt.merchant))flt.merchant='';
  const arr=filtered().reverse(), bills=page==='bills', perks=page==='perks';
  if(perks)return perkPage(arr);
  const none=empty('bill',db[page].length?'没有符合条件的记录':'还没有'+labels[page]+'记录',db[page].length?btn('清除筛选','reset'):add(page));
@@ -223,8 +319,52 @@ function records(){
  <small>${bills?'按账期筛选，待还只统计已录入的账单。':'按消费月份筛选，录入账单时可参考各账期的消费合计。'}</small>
  ${arr.map(x=>bills?billRow(x,true):expenseRow(x,true)).join('')||none}</section></div>`;
 }
+let backupTimer,backupAction=false;
+async function refreshBackup(){
+ clearTimeout(backupTimer);
+ const panel=$('cloud');
+ if(!panel||backupAction)return;
+ try{
+   const s=await api(null,'/backup');
+   if(panel!==$('cloud')||backupAction)return;
+   const status=!s.connected?'未连接':s.busy?'正在备份…':s.error?'备份未完成':s.queued?'等待备份':
+     s.cloud&&s.latest===s.uploaded?'微云已校验':'等待首次备份';
+   const connect=btn(s.connected?'重新授权':'授权微云','cloud','authorize');
+   panel.innerHTML=`${title('微云备份',`<span class="caption">${status}</span>`,'backup')}
+   <p class="caption">${s.connected?'保存后约 5 分钟自动备份到微云 / card，上传后下载校验。断网时自动重试。':'目前仅在本机备份。连接后可自动上传到微云 / card。'}</p>
+   <small>本地快照：${esc(s.local||'暂无')}　微云校验：${esc(s.cloud||'暂无')}</small>
+   ${s.cloud?`<small>已校验文件：${esc(s.uploaded)}</small>`:''}
+   ${s.error?`<p class="bad">${esc(s.error)}</p>`:''}
+   ${!s.connected||s.pending?'<p class="caption">请先在微云创建 card 文件夹，授权时选择它的上级目录。备份文件为完整账本 JSON，可下载后在下方恢复。</p>':''}
+   <div class="inline cloudActions">${s.connected?btn('立即备份','cloud','now','solid compact'):''}
+   ${s.pending?btn('已授权，测试并启用','cloud','connect','solid compact'):''}
+   ${connect}${s.connected||s.pending?btn('断开连接','cloud','disconnect'):''}</div>`;
+   if(s.busy)panel.querySelectorAll('button').forEach(b=>b.disabled=true);
+   backupTimer=setTimeout(refreshBackup,s.busy||s.queued?2000:15000);
+ }catch(e){
+   if(panel===$('cloud'))panel.textContent='无法读取备份状态，请刷新页面。';
+ }
+}
+async function cloudAction(cmd){
+ if(backupAction)return;
+ if(cmd==='disconnect'&&!confirm('停止卡记上传到微云？已上传的备份和本地快照会保留。'))return;
+ backupAction=true;
+ const panel=$('cloud');
+ panel.querySelectorAll('button').forEach(b=>b.disabled=true);
+ const popup=cmd==='authorize'?window.open('about:blank','_blank'):null;
+ if(popup)popup.opener=null;
+ try{
+   const r=await api({cmd},'/backup');
+   if(r.url){
+     if(popup)popup.location.replace(r.url);
+     else location.assign(r.url);
+   }else notify(r.message);
+ }catch(e){popup?.close();error(e)}
+ finally{backupAction=false;refreshBackup()}
+}
 function backup(){
- return `<div class="stack"><section class="panel">${title('本机账本','','card')}
+ return `<div class="stack"><section class="panel" id="cloud">正在读取微云备份状态…</section>
+ <section class="panel">${title('本机账本','','card')}
  <p>${db.cards.length} 张卡片　${db.expenses.length} 笔消费　${db.bills.length} 张账单　${db.perks.length} 项权益</p>
  <p class="caption">数据保存在程序旁的 cards.sqlite3 中。每天首次修改前自动保留一份快照，最近 30 个备份日的文件在 backups 文件夹中。</p>
  ${btn('下载完整备份','download','','solid')}</section>
@@ -251,10 +391,15 @@ function render(){
  $('backup').innerHTML=icon('backup',20);
  $('backup').title='数据备份';
  $('hamburger').innerHTML=icon('menu');
- $('sub').innerHTML=`<div class="wrap bar"><h1>${tab==='home'?'用卡总览':pages[tab]}</h1><div class="inline">${tab==='home'?db.cards.length?btn('录入账单','new','bills')+add('expenses','记一笔'):`<span class="muted">${today()}</span>`:tab==='backup'?link('home','返回总览'):add(tab,tab==='expenses'?'记一笔':'添加'+labels[tab])}</div></div>`;
+ $('sub').innerHTML=`<div class="wrap bar"><h1>${tab==='home'?'用卡总览':pages[tab]}</h1><div class="inline">${tab==='home'?db.cards.length?add('expenses','记一笔'):`<span class="muted">${today()}</span>`:tab==='backup'?link('home','返回总览'):add(tab,tab==='expenses'?'记一笔':'添加'+labels[tab])}</div></div>`;
  main.innerHTML=tab==='home'?home():tab==='cards'?cards():tab==='backup'?backup():records();
- if(tab==='cards')bankToggleLabel();
+ wireCardSearch(main);
+ if(tab==='cards'){
+   bankToggleLabel();
+   if($('findCard'))$('findCard').oninput=filterBanks;
+ }
  if(tab==='backup'){
+    refreshBackup();
     $('file').onchange=importFile;
     $('remind').innerHTML=btn(reminder?'关闭弹窗提醒':'开启弹窗提醒','reminder','','ghost');
  }
@@ -263,6 +408,7 @@ function modal(t,body,submit,action='保存',remove=''){
  pop.innerHTML=`${title(t,`<button class="close" aria-label="关闭" data-do="close">${icon('close')}</button>`)}<form id="entry">${body}<div id="err" class="bad caption" role="alert"></div>${submit?`<div class="controls">${remove?`<div style="margin-right:auto">${remove}</div>`:''}${btn('取消','close')}<button class="solid">${action}</button></div>`:''}</form>`;
  $('entry').onsubmit=e=>{e.preventDefault();if(submit)submit(new FormData(e.currentTarget))};
  $('pop').querySelector('h2').id='modalTitle';
+ wireCardSearch(pop);
  if(!pop.open)pop.showModal();
 }
 function confirmAction(t,body,fn,act='确认'){
@@ -284,14 +430,18 @@ function edit(type,id='',preset={}){
  if(type!=='cards'&&!db.cards.length)return confirmAction('先添加信用卡','添加卡片后，就可以登记消费、账单和权益。',()=>edit('cards'),'添加信用卡');
  const x=id?get(type,id):preset;
  const c=card(x.card||flt.card)||db.cards[0];
- const pick=type==='cards'||type==='payments'?'':type==='perks'&&page==='perks'?
-   `<div class="wide"><small>所属信用卡</small>${esc(cardText(c))}<input type="hidden" name="card" value="${c.id}"></div>`:combo('card','所属信用卡',c.id,cardPairs(),true);
- const day=()=>field('day',type==='expenses'?'刷卡日期':'日期',x.day||today(),'date',`max="${today()}"`);
+ const locked=type==='bills'&&id&&paid(x)>0;
+ const pick=type==='cards'||type==='payments'?'':locked||type==='perks'&&page==='perks'?
+   `<div class="wide"><small>所属信用卡</small>${esc(cardText(c))}<input type="hidden" name="card" value="${c.id}"></div>`:cardSearch('entry',c.id);
+ const day=()=>field('day','日期',x.day||today(),'date',`max="${today()}"`);
  const period=v=>field('period','账期（出账月份）',v,'month');
+ const swipe=`<div class="dateField"><div class="spread"><label for="swipeDay">刷卡日期</label><button id="copyDay" type="button">复制日期</button></div>
+ <input type="date" id="swipeDay" name="day" required value="${esc(x.day||today())}" max="${today()}"></div>`;
  const dueMonth=x.period||flt.month||month();
  let body='';
  if(type==='cards'){
- body=field('bank','银行',x.bank,'text','placeholder="招商银行" maxlength="25"')+
+ body=field('bank','银行',x.bank,'text','placeholder="招商银行" list="knownBanks" maxlength="25"')+
+ `<datalist id="knownBanks">${opts([...new Set(db.cards.map(c=>c.bank))].map(name=>[name,name]))}</datalist>`+
  field('name','卡片名称',x.name,'text','placeholder="经典白金卡" maxlength="25"')+
  field('tail','卡号后四位',x.tail,'text','pattern="[0-9]{4}" maxlength="4" inputmode="numeric" placeholder="1234"')+
  cash('limit','授信额度',x.limit)+num('statement','每月账单日',x.statement??'')+num('due','每月还款日',x.due??'')+
@@ -299,9 +449,10 @@ function edit(type,id='',preset={}){
  combo('theme','卡面颜色',x.theme??db.cards.length%4,['石墨黑','海洋蓝','钛灰','午夜蓝'].map((s,i)=>[i,s]),true)+
  '<small class="wide">尾号、额度和日期均可稍后填写。未填日期时请手选账期和还款日。还款日在账单日当天或之前时，默认按次月计算。实际还款日可在录入账单时修改。</small>';
  }else if(type==='expenses'){
- body=cash('amount','刷卡金额',x.amount)+category(type,{...x,category:x.category||flt.category||'刷卡'})+day()+period(x.period||cycleFor(today(),c))+saleForm(x)+note(x.note);
+ body=cash('amount','刷卡金额',x.amount)+category(type,{...x,category:x.category||flt.category||'刷卡'})+swipe+
+ period(x.period||cycleFor(x.day||today(),c))+'<div class="wide caption" id="periodHint" aria-live="polite"></div>'+saleForm(x)+note(x.note);
  }else if(type==='bills'){
- body=period(dueMonth)+field('due','实际还款日',x.due||dueFor(dueMonth,c),'date')+cash('amount','账单应还',x.amount,true)+'<div class="wide caption" id="ref"></div>';
+ body=(locked?'<small class="wide">已登记还款，卡片和账期已锁定。请先在明细中撤销还款再更改。</small>':'')+period(dueMonth)+field('due','实际还款日',x.due||dueFor(dueMonth,c),'date')+cash('amount','账单应还',x.amount,true)+'<div class="wide caption" id="ref"></div>';
  }else if(type==='payments'){
  const b=get('bills',x.bill);
  body=`<div class="wide">${who(b)}<small>${b.period} 账单 · 尚欠 ${money(left(b))}</small></div>`+cash('amount','本次还款',left(b))+day();
@@ -318,7 +469,18 @@ function edit(type,id='',preset={}){
  modal((id?'编辑':type==='payments'?'登记':'添加')+labels[type],`<div class="fields">${pick+body}</div>`,fd=>{
     const record=type==='perks'&&pending(x)?{...x}:{id:id||crypto.randomUUID()};
     if(type==='payments')record.bill=x.bill;
+    if(type==='perks'&&id){
+      const ruleId=perkRuleId(x);
+      if(ruleId)record.ruleId=ruleId;
+    }
     
+    if(type==='expenses'&&x.settlement&&!$('settleOn').checked&&
+       (x.settlement.merchant||x.settlement.date||cleared(x))&&
+       !window.confirm('改为普通消费将删除已保存的商户、到账日期和到账金额，确定继续吗？')){
+       $('settleOn').checked=true;
+       $('settleOn').dispatchEvent(new Event('change'));
+       return;
+    }
     if(type==='expenses'&&$('settleOn').checked){
       record.settlement={merchant:fd.get('merchant').trim(),date:fd.get('settleDate'),micros:fd.get('received')===''?null:Math.round(Number(fd.get('received'))*1e6)};
     }
@@ -334,9 +496,10 @@ function edit(type,id='',preset={}){
       if(id)next[type][next[type].findIndex(y=>y.id===id)]=record;
       else next[type].push(record);
       if(type==='cards'&&product(record)&&(!id||product(x)!==product(record))){
-        for(const {name,category,total,note,cycle} of product(record).fixed||[]){
-          if(!next.perks.some(p=>p.card===record.id&&p.name===name))
-            next.perks.push({id:crypto.randomUUID(),card:record.id,name,category,total,note,cycle,start:'',end:'',openingUsed:null});
+        for(const rule of product(record).fixed||[]){
+          const {name,category,total,note,cycle}=rule,ruleId=fixedId(product(record),rule);
+          if(!next.perks.some(p=>p.card===record.id&&matchesRule(p,rule,ruleId)))
+            next.perks.push({id:crypto.randomUUID(),card:record.id,ruleId,name,category,total,note,cycle,start:'',end:'',openingUsed:null});
         }
       }
     },labels[type]+'已保存',false,type==='cards'&&product(record)&&(!id||product(x)!==product(record))?()=>product(record)===safariProduct?showSafari(record.id):showCatalog(record.id):null);
@@ -356,13 +519,21 @@ function edit(type,id='',preset={}){
  }
  if(type==='expenses'){
     wireSale(f);
-    const sync=()=>{if(f.day.value)f.period.value=cycleFor(f.day.value,card(f.card.value))};
-    f.day.onchange=f.card.onchange=sync;
+    wireExpenseDates(f);
  }
  if(type==='bills'){
+    if(locked)f.period.readOnly=true;
+    let prior,amountCard=c.id,amountMonth=dueMonth;
     const sync=e=>{
-      if(!f.period.value)return;
-      if(e)f.due.value=dueFor(f.period.value,card(f.card.value));
+      const selected=card(f.card.value);
+      if(!selected&&e?.target===f.card)prior={card:e.detail.previous,month:f.period.value,due:f.due.value};
+      if(!f.period.value||!selected){$('ref').textContent='';f.due.value='';return}
+      if(selected.id!==amountCard||amountMonth!==f.period.value){
+        f.amount.value='';
+        amountCard=selected.id;amountMonth=f.period.value;
+      }
+      if(e)f.due.value=prior?.card===selected.id&&prior.month===f.period.value?prior.due:dueFor(f.period.value,selected);
+      prior=null;
       const v=sum(db.expenses.filter(a=>a.period===f.period.value&&a.card===f.card.value));
       $('ref').innerHTML=`该账期已记消费 ${money(v)} ${v?'<button type="button" id="fill">填入金额</button>':''}<small>请核对银行实际账单。此处录入的金额只计入待还，不重复计入消费。</small>`;
       if(v)$('fill').onclick=()=>f.amount.value=cents(v);
@@ -435,9 +606,7 @@ document.addEventListener('click',async event=>{
  else if(Object.hasOwn(labels,act))edit(act,id);
  else if(act==='detail'||act==='history')detail(id,act==='history');
  else if(act==='pay')edit('payments','',{bill:id});
- else if(act==='estimate'){
-    const [card,period]=id.split('_');edit('bills','',{card,period});
- }else if(act==='use'){
+ else if(act==='use'){
     if(Date.now()-(lastUse.get(id)||0)<700)return;
     lastUse.set(id,Date.now());
     const p=get('perks',id);
@@ -451,6 +620,7 @@ document.addEventListener('click',async event=>{
     pop.close();page=({filterBill:'bills',filterExp:'expenses'})[act];flt={card:id};location.hash=page;render();window.scrollTo(0,0);
  }else if(act==='reset'){flt=page==='perks'?{card:flt.card}:{};render()}
  else if(act==='csv')csv();
+ else if(act==='cloud')await cloudAction(id);
  else if(act==='download')download('卡记-'+today()+'.json',JSON.stringify({format:'kaji-v1',data:db}),'application/json');
  else if(act==='restore')$('file').click();
  else if(act==='reminder'){
@@ -462,8 +632,7 @@ document.addEventListener('click',async event=>{
  }
 });
 document.addEventListener('change',e=>{
- if(e.target.id==='perkPicker')selectPerkCard(e.target.value);
- else if(e.target.dataset.filter){flt[e.target.dataset.filter]=e.target.value;render()}
+ if(e.target.dataset.filter){flt[e.target.dataset.filter]=e.target.value;render()}
 });
 $('hide').onclick=()=>{masked=!masked;localStorage.setItem('mask',masked?'1':'0');render()};
 $('hamburger').onclick=()=>$('menu').classList.toggle('open');
@@ -474,7 +643,7 @@ async function reload(){
  try{
     const state=await api();
     if(!pop.open&&!busy&&(state.rev!==rev||today()!==lastDay||reminder!==state.reminder)){
-      catalog=state.catalog;db=state.data;rev=state.rev;reminder=state.reminder;lastDay=today();render();
+      bankNames=new Map(Object.entries(state.banks));catalog=state.catalog;db=state.data;rev=state.rev;reminder=state.reminder;lastDay=today();render();
     }
  }catch(e){
     if(!db)main.innerHTML='<p>账本无法打开。请确认卡记正在运行，然后刷新页面。</p>';
@@ -512,12 +681,81 @@ function saleForm(x){
  <label class="wide">消费商户（选填）<input maxlength="80" name="merchant" list="merchants" placeholder="输入或选择历史商户" value="${esc(s?.merchant)}"></label>
  <datalist id="merchants">${opts(merchants.map(m=>[m,m]))}</datalist>
  <div id="calc" class="wide spread" aria-live="polite"></div>
- <label>商家到账日期<input type="date" name="settleDate" value="${esc(s?.date)}"></label>
+ <div class="dateField"><div class="spread"><label for="settleDate">商家到账日期</label><button type="button" id="sameDay">同刷卡日</button></div>
+ <input type="date" id="settleDate" name="settleDate" value="${esc(s?.date)}"></div>
  <label>实际到账金额（元）<input type="number" step="0.000001" min="0" max="999999999.999999" name="received" value="${cleared(x)?microDecimal(s.micros):''}" placeholder="未到账留空"></label>
  <div class="wide spread"><small id="difference">金额留空为待到账</small>${btn('按应到账填入','fillNet')}</div></fieldset>`;
 }
+function wireExpenseDates(f){
+ const copy=$('copyDay'),same=$('sameDay'),hint=$('periodHint');
+ let prior;
+ function sync(recalculate){
+   const c=card(f.card.value),day=f.day.value;
+   copy.disabled=same.disabled=!day;
+   if(!c){f.period.value='';hint.textContent='请从搜索结果选择信用卡';return}
+   const automatic=day&&cycleFor(day,c);
+   if(recalculate)f.period.value=automatic;
+   if(!c.statement){hint.textContent='这张卡未填账单日，请手动选择账期。';return}
+   const period=f.period.value;
+   if(!period){hint.textContent=`每月 ${c.statement} 日出账，请核对刷卡日期和账期。`;return}
+   const due=dueFor(period,c);
+   const mode=period===automatic?'自动匹配':'手动调整';
+   const parts=[`${mode} · 账单日 ${c.statement} 日`,`预计出账 ${at(period,c.statement)}`];
+   if(due)parts.push('预计还款 '+due);
+   hint.replaceChildren(...parts.map(text=>{
+     const span=document.createElement('span');
+     span.textContent=text;
+     return span;
+   }));
+ }
+ f.card.onchange=e=>{
+   if(!f.card.value){
+     prior={card:e.detail.previous,day:f.day.value,period:f.period.value};
+     return sync(true);
+   }
+   const restore=prior?.card===f.card.value&&prior.day===f.day.value;
+   if(restore)f.period.value=prior.period;
+   sync(!restore);
+   prior=null;
+ };
+ f.day.addEventListener('input',()=>sync(true));
+ f.day.onchange=()=>sync(true);
+ f.period.oninput=()=>sync(false);
+ copy.onclick=async()=>{
+   const day=f.day.value;
+   if(!day)return;
+   try{
+     await navigator.clipboard.writeText(day);
+     copy.textContent='已复制';
+     setTimeout(()=>copy.textContent='复制日期',1500);
+   }catch{
+     const text=document.createElement('input');
+     text.value=day;copy.parentNode.after(text);text.select();
+     if(document.execCommand('copy'))text.remove();
+     else $('err').textContent='请按 Ctrl+C 复制选中的日期';
+   }
+ };
+ same.onclick=()=>{
+   f.settleDate.value=f.day.value;
+   f.settleDate.dispatchEvent(new Event('input',{bubbles:true}));
+ };
+ for(const field of [f.day,f.settleDate]){
+   field.onpaste=e=>{
+     const parts=e.clipboardData.getData('text').trim().match(/^(\d{4})[-/.年]?(\d{1,2})[-/.月]?(\d{1,2})日?$/);
+     if(!parts)return;
+     e.preventDefault();
+     const value=parts[1]+'-'+pad(parts[2])+'-'+pad(parts[3]);
+     if(!Number.isFinite(Date.parse(value))||new Date(value).toISOString().slice(0,10)!==value){
+       $('err').textContent='日期无效，请重新输入';return;
+     }
+     $('err').textContent='';
+     field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));
+   };
+ }
+ sync(false);
+}
 function wireSale(f){
- const toggle=$('settleOn'),box=$('settleBox'),fill=box.querySelector('button');
+ const toggle=$('settleOn'),box=$('settleBox'),fill=box.querySelector('[data-do=fillNet]');
  const total=()=>Math.round(Number(f.amount.value)*100);
  function update(){
    box.hidden=box.disabled=!toggle.checked;
@@ -595,10 +833,11 @@ function perkPicker(c){
  const list=bankGroups().flat();
  return `<aside class="panel perkPicker" aria-label="选择信用卡">
  <div class="spread"><h3>我的信用卡</h3><span class="caption">${list.length} 张</span></div>
+ ${cardSearch('perk',c.id)}
  ${list.map(x=>`<button type="button" data-do="openPerks" data-id="${x.id}" aria-pressed="${x.id===c.id}">
  <span class="miniCard t${x.theme}">${icon('card',18)}</span>
  <span><b>${esc(bankLabel(x.bank))} · ${x.tail||'尾号待补'}</b><small>${esc(shortName(x))}</small></span></button>`).join('')}
- </aside><select id="perkPicker" aria-label="选择信用卡">${opts(list.map(x=>[x.id,bankLabel(x.bank)+' · '+shortName(x)+(x.tail?' · '+x.tail:'')]),c.id)}</select>`;
+ </aside>`;
 }
 function suggestedPerks(c){
  const info=product(c);
@@ -643,8 +882,25 @@ function activeTile(p){
  <div class="spread">${btn('使用记录','history',p.id)}${useButton(p)}</div>
  </section>`;
 }
+function fixedId(info,rule){
+ return (info===catalog.hx?'hx:':'psbc:')+info.fixed.indexOf(rule);
+}
+function matchesRule(p,rule,key){
+ return p.ruleId?p.ruleId===key:p.name===rule.name||p.name===rule.alternative;
+}
+function fixedRule(p){
+ const info=product(card(p.card));
+ return info?.fixed?.find(rule=>matchesRule(p,rule,fixedId(info,rule)));
+}
+function perkRuleId(p){
+ if(p.ruleId)return p.ruleId;
+ const i=sfLabels.indexOf(p.name);
+ if(i>=0&&p.note.includes('Safari 2026'))return 'safari26:'+i;
+ const rule=fixedRule(p);
+ if(rule&&'openingUsed' in p)return fixedId(product(card(p.card)),rule);
+}
 function pendingTile(p){
- const rule=product(card(p.card))?.fixed?.find(x=>x.name===p.name);
+ const rule=fixedRule(p);
  const titleText=rule?.alternative?'机场 / 高铁贵宾厅':p.name;
  const amount=rule?.alternative?'机场 '+p.total+' 次或高铁 '+rule.altTotal+' 次':cycles[p.cycle]+' '+p.total+' 次';
  return `<section class="panel perkTile">${title(esc(titleText),btn('编辑','perks',p.id),'gift')}
@@ -654,7 +910,7 @@ function pendingTile(p){
 }
 function confirmQuota(id){
  const p=get('perks',id),info=product(card(p.card)),annual=p.cycle==='year';
- const rule=info?.fixed?.find(x=>x.name===p.name);
+ const rule=fixedRule(p);
  const choice=rule?.alternative?combo('option','贵宾厅类型','0',[['0',p.name+' · '+p.total+' 次'],['1',rule.alternative+' · '+rule.altTotal+' 次']],true):'';
  const year=today().slice(0,4);
  const dates=annual?`<small class="wide">${year} 年配额 ${p.total} 次，每年 1 月 1 日重置。</small>`:
@@ -681,7 +937,7 @@ function confirmQuota(id){
 function showCatalog(id){
  const c=card(id),info=product(c);
  const fixed=info.fixed.map(r=>{
-   const p=db.perks.find(x=>x.card===id&&(x.name===r.name||x.name===r.alternative));
+   const p=db.perks.find(x=>x.card===id&&matchesRule(x,r,fixedId(info,r)));
    const label=r.alternative?'机场 '+r.total+' 次或高铁 '+r.altTotal+' 次':r.name+' · '+r.total+' 次';
    const action=p?pending(p)?btn('核对余次','confirmQuota',p.id,'chip'):btn('查看记录','filterPerk',id):btn('添加','grantRule',id+'_f'+info.fixed.indexOf(r));
    return `<section><div class="spread"><b>${esc(label)}</b>${action}</div><small>${esc(r.note)}</small></section>`;
@@ -696,7 +952,7 @@ function grantRule(key){
  const [id,index]=key.split('_'),info=product(card(id));
  if(index.startsWith('f')){
    const {name,category,total,note,cycle}=info.fixed[Number(index.slice(1))];
-   const p={id:crypto.randomUUID(),card:id,name,category,total,note,cycle,start:'',end:'',openingUsed:null};
+   const p={id:crypto.randomUUID(),card:id,ruleId:fixedId(info,info.fixed[Number(index.slice(1))]),name,category,total,note,cycle,start:'',end:'',openingUsed:null};
    return save(next=>next.perks.push(p),'已添加待核对权益',false,()=>confirmQuota(p.id));
  }
  const r=info.rules[Number(index)],postal=info===catalog.psbc;
@@ -720,7 +976,7 @@ function grantRule(key){
 let sfSession;
 const sfLabels=['龙腾贵宾厅','龙腾接送机 / 站','航班延误险'];
 function grantCount(id,i){
- return db.perks.filter(p=>p.card===id&&p.name===sfLabels[i]&&p.note.includes('Safari 2026')).length;
+ return db.perks.filter(p=>p.card===id&&perkRuleId(p)==='safari26:'+i).length;
 }
 async function showSafari(id){
  const c=card(id);
@@ -767,10 +1023,10 @@ function showGrant(i){
  modal(sfLabels[i],body,fd=>{
     const start=fd.get('issued');
     if(insurance&&!start.endsWith('-15'))return $('err').textContent='请填写保单起始月份的 15 日';
-    const existing=db.perks.filter(p=>p.card===id&&p.name===sfLabels[i]&&p.note.includes('Safari 2026'));
+    const existing=db.perks.filter(p=>p.card===id&&perkRuleId(p)==='safari26:'+i);
     if(existing.some(p=>insurance||p.start.slice(0,7)===start.slice(0,7)))return $('err').textContent='该期已登记，请在权益列表查看';
     if(i===1&&existing.length>=r.cap)return $('err').textContent='已达到接送活动上限';
-    const grant=(start,end,memo)=>({id:crypto.randomUUID(),card:id,name:sfLabels[i],category:insurance?'保险':'出行',start,end,total:1,cycle:'once',note:'Safari 2026 · '+memo});
+    const grant=(start,end,memo)=>({id:crypto.randomUUID(),card:id,ruleId:'safari26:'+i,name:sfLabels[i],category:insurance?'保险':'出行',start,end,total:1,cycle:'once',note:'Safari 2026 · '+memo});
     const list=insurance?[grant(start,at(start.slice(0,7),14,3),'第一期 · 获赔后扣减'),grant(at(start.slice(0,7),15,3),at(start.slice(0,7),14,6),'第二期 · 获赔后扣减')]:
        [grant(start,fd.get('expiry'),i===0?'每人次 1 点':'舒适型 1 点，商务型需扣两笔各 1 点')];
     save(next=>next.perks.push(...list),insurance?'已登记两期航延险':'已登记 1 点，可在权益管理中查看');

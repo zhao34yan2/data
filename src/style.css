@@ -74,6 +74,7 @@ label input,label select{margin-top:6px}
 .track{height:6px;border-radius:var(--pill);background:var(--paper);overflow:hidden;margin:var(--m) 0}
 .track div{height:100%;background:var(--blue);border-radius:inherit}
 .panel p{margin:var(--m) 0}
+.cloudActions{margin-top:var(--l)}
 footer{border-top:1px solid var(--color-surface-chip-translucent);padding:var(--l) 0 var(--xl);flex-wrap:wrap}
 footer span{margin-right:auto}
 dialog{border:0;border-radius:var(--r);width:min(510px,94%);max-height:90dvh;padding:var(--xl);color:var(--ink)}
@@ -122,7 +123,28 @@ dialog .close{height:34px;width:34px;background:var(--paper);border-radius:50%;c
 .perkPicker button[aria-pressed=true]{background:color-mix(in srgb,var(--blue) 9%,var(--white));color:var(--blue)}
 .perkPicker button[aria-pressed=true] small{color:inherit}
 .miniCard{color:var(--white);width:var(--xl);height:var(--l);border-radius:var(--radius-xs)}
-#perkPicker{display:none}
+.cardSearch{position:relative;min-width:0}
+.searchBox{position:relative}
+.searchBox>svg{position:absolute;right:var(--m);top:50%;transform:translateY(-50%) rotate(90deg);pointer-events:none;color:var(--muted)}
+.cardSearch input[role=combobox]{padding-right:var(--xl);text-overflow:ellipsis;width:100%}
+.cardSearch label{display:block;margin-bottom:var(--spacing-xxs)}
+.cardSearch label:after{content:" · 输入银行、卡名或尾号";color:var(--muted);font-size:var(--text-fine-print)}
+.filters .cardSearch{flex:1 1 15em;max-width:22em}
+.cardOptions{position:absolute;z-index:4;top:calc(100% + var(--spacing-xxs));left:0;right:0;background:var(--white);border:thin solid var(--line);border-radius:var(--radius-md);max-height:min(16em,35dvh);overflow:auto;overscroll-behavior:contain;padding:var(--spacing-xxs);font-size:var(--small)}
+.cardOptions [role=option],.cardOptions small{padding:var(--m);border-radius:var(--radius-sm);cursor:pointer}
+.cardOptions [aria-selected=true]{color:var(--blue);background:color-mix(in srgb,var(--blue) 9%,var(--white))}
+.cardOptions [role=option]:hover{background:var(--paper)}
+.perkPicker .searchBox input{font-size:var(--small)}
+.perkPicker .cardSearch{margin-bottom:var(--s)}
+.perkPicker:has(.cardOptions:not([hidden])){min-height:min(23em,52dvh)}
+.findCard{max-width:22em;font-size:var(--small);border-radius:var(--pill)}
+.dateField{min-width:0;display:flex;flex-direction:column;justify-content:space-between}
+.dateField .spread{gap:var(--spacing-xxs)}
+.dateField input{margin-top:var(--spacing-xxs)}
+.dateField button{font-size:var(--small)}
+#periodHint{display:flex;flex-wrap:wrap;gap:var(--spacing-xxs) var(--m);background:var(--paper);padding:var(--s) var(--m);border-radius:var(--radius-md);font-size:var(--text-fine-print)}
+@media(max-width:640px){#periodHint span:first-child{flex-basis:100%}}
+
 .perkHeader h2{margin-top:var(--spacing-xxs)}
 .perkHeader small:first-child{margin:0}
 .perkContent .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -149,8 +171,9 @@ nav{gap:var(--l)}
 .cardTools .inline{gap:var(--m)}
 
 .perkLayout{grid-template-columns:minmax(0,1fr)}
-.perkPicker{display:none}
-#perkPicker{display:block}
+.perkPicker,.perkPicker:has(.cardOptions:not([hidden])){position:relative;top:auto;overflow:visible;min-height:0;max-height:none;background:transparent;padding:0}
+.perkPicker>.spread,.perkPicker>button{display:none}
+.perkPicker .cardSearch{margin:0}
 
 #hamburger{display:inline-flex}
 nav{display:none;position:absolute;top:44px;left:0;right:0;background:var(--color-surface-black);flex-direction:column;gap:0;padding-bottom:var(--m)}
@@ -161,6 +184,9 @@ nav.open{display:flex}
 @media(max-width:640px){
 .perkContent .cards{grid-template-columns:1fr}
 .bankGroup summary{gap:var(--s);padding:var(--m)}
+.findCard,.filters .cardSearch{max-width:100%;flex-basis:100%}
+dialog .fields:has(#settleBox)>label:has(input[type=month]){display:flex;flex-direction:column;justify-content:space-between}
+.dateField button,#settleBox .dateField button{font-size:var(--text-fine-print)}
 .bankName .inline{gap:var(--spacing-xxs)}
 .bankIcon{width:var(--xl);height:var(--l);border-radius:var(--radius-xs)}
 .bankIcon svg{width:var(--spacing-md)}
