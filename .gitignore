@@ -1,0 +1,23 @@
+# Publish only program files. Local ledgers, backups, exports and builds stay private.
+/*
+!/.gitignore
+!/README.md
+!/卡记.exe
+!/src/
+/src/*
+!/src/AGENTS.md
+!/src/app.js
+!/src/app.py
+!/src/art.py
+!/src/benefits.py
+!/src/build.ps1
+!/src/design-tokens.css
+!/src/DESIGN.md
+!/src/icon.ico
+!/src/icon.png
+!/src/index.html
+!/src/README.md
+!/src/safari.py
+!/src/style.css
+!/src/test_app.py
+!/src/wallet.webp
